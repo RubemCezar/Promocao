@@ -169,7 +169,7 @@ class MainActivity : ComponentActivity() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(p.nome, style = MaterialTheme.typography.titleMedium)
-                Text("Alvo: ${Links.dinheiro(p.alvo)}")
+                Text(if (p.alvo > 0) "Alvo: ${Links.dinheiro(p.alvo)}" else "Sem alvo: avisa em qualquer queda")
                 val data = p.lidoEm?.let { SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR")).format(Date(it)) }
                 if (Links.ehAmazon(p.link)) {
                     Text("Amazon: o aviso vem do Keepa. Crie o alerta lá.")
@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(if (p.alvo > 0) String.format(Locale("pt", "BR"), "%.2f", p.alvo) else "")
         }
         val linkOk = Links.extrair(link)
-        val valor = Links.lerValor(alvo)
+        val valor = if (alvo.isBlank()) 0.0 else Links.lerValor(alvo)
         AlertDialog(
             onDismissRequest = onFechar,
             title = { Text(if (p.id == 0L) "Novo produto" else "Editar produto") },
@@ -213,7 +213,7 @@ class MainActivity : ComponentActivity() {
                     OutlinedTextField(nome, { nome = it }, label = { Text("Nome") })
                     OutlinedTextField(link, { link = it }, label = { Text("Link do produto") }, maxLines = 3)
                     OutlinedTextField(
-                        alvo, { alvo = it }, label = { Text("Preço-alvo (R$)") },
+                        alvo, { alvo = it }, label = { Text("Preço-alvo (opcional)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     )
                     if (linkOk != null && Links.ehAmazon(linkOk) && !Links.ehCurto(linkOk) && Links.keepa(linkOk) == null) {

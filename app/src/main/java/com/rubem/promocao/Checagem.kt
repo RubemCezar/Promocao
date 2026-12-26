@@ -44,9 +44,9 @@ object Checagem {
                     is Leitura.Ok -> {
                         val preco = leitura.preco
                         var avisado = atual.avisado
-                        if (preco > atual.alvo + 0.001) avisado = null
-                        else if (avisado == null || preco < avisado - 0.001) {
-                            if (notificar(context, atual, preco)) avisado = preco
+                        if (atual.alvo <= 0 || preco > atual.alvo + 0.001) avisado = null
+                        if (Links.deveAvisar(preco, atual.alvo, atual.ultimo, avisado)) {
+                            if (notificar(context, atual, preco) && atual.alvo > 0) avisado = preco
                         }
                         dao.atualizar(
                             atual.copy(
@@ -77,7 +77,7 @@ object Checagem {
             NotificationCompat.Builder(c, CANAL)
                 .setSmallIcon(R.drawable.aviso)
                 .setContentTitle("Baixou: ${Links.dinheiro(preco)}")
-                .setContentText(p.nome)
+                .setContentText(if (p.alvo <= 0 && p.ultimo != null) "${p.nome} (era ${Links.dinheiro(p.ultimo)})" else p.nome)
                 .setContentIntent(abrir)
                 .setAutoCancel(true)
                 .build(),

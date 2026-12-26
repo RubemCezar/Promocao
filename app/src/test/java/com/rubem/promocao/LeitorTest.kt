@@ -36,6 +36,15 @@ class LeitorTest {
         assertNull(Links.expandir("https://a.co/d/nada", passos::get))
     }
 
+    @Test fun quandoAvisar() {
+        assertTrue(Links.deveAvisar(90.0, 0.0, 100.0, null))
+        assertFalse(Links.deveAvisar(90.0, 0.0, null, null))
+        assertFalse(Links.deveAvisar(100.0, 0.0, 100.0, null))
+        assertTrue(Links.deveAvisar(80.0, 80.0, 100.0, null))
+        assertFalse(Links.deveAvisar(90.0, 80.0, 100.0, null))
+        assertFalse(Links.deveAvisar(80.0, 80.0, 80.0, 80.0))
+    }
+
     @Test fun links() {
         assertEquals("https://keepa.com/#!product/12-B0ABCDEFGH", Links.keepa("https://www.amazon.com.br/Nome/dp/B0ABCDEFGH/ref=x"))
         assertNull(Links.keepa("https://a.co/d/abc"))

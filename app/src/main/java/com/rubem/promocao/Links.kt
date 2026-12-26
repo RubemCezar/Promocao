@@ -54,6 +54,11 @@ object Links {
         return t.toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }
     }
 
+    /** Sem alvo (0), avisa em qualquer queda desde a última leitura; com alvo, ao chegar nele ou cair mais. */
+    fun deveAvisar(preco: Double, alvo: Double, ultimo: Double?, avisado: Double?): Boolean =
+        if (alvo <= 0) ultimo != null && preco < ultimo - 0.001
+        else preco <= alvo + 0.001 && (avisado == null || preco < avisado - 0.001)
+
     fun dinheiro(v: Double): String =
         NumberFormat.getCurrencyInstance(Locale("pt", "BR")).format(v)
 }
