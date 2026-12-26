@@ -33,6 +33,16 @@ class SerpTest {
         assertFalse(MercadoLivre.eh(link))
     }
 
+    @Test fun soOQueFoiPedido() {
+        val t = "puxa conversa direito"
+        assertTrue(Serp.combina("Puxa Conversa Direito: 100 Perguntas", t))
+        assertFalse(Serp.combina("Puxa Conversa Política", t))
+        assertFalse(Serp.combina("Conversas sobre Direitos 3", t))
+        assertFalse(Serp.combina("Livro Kit Puxa Conversa Direito e Casal", t))
+        assertTrue(Serp.combina("Kit Puxa Conversa Direito", "kit puxa conversa direito"))
+        assertTrue(Serp.combina("Sérum Kérastase Elixir", "serum de kerastase"))
+    }
+
     @Test fun umaConsultaPorDia() {
         assertFalse(Serp.venceu(1_000_000, 1_000_000 + 6 * 3_600_000L))
         assertTrue(Serp.venceu(1_000_000, 1_000_000 + 24 * 3_600_000L))

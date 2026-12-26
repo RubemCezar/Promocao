@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -325,8 +326,10 @@ class MainActivity : ComponentActivity() {
                             onClick = {
                                 if (!Serp.temChave(this@MainActivity)) pedirChave()
                                 else consultar({ Serp.buscar(applicationContext, termo) }) {
-                                    achados = it.take(20)
-                                    if (it.isEmpty()) aviso = "nada encontrado"
+                                    achados = it.filter { a -> Serp.combina(a.titulo, termo) }.take(20)
+                                    if (achados.isEmpty()) {
+                                        aviso = "nenhum resultado tem todas essas palavras; tente um nome mais curto"
+                                    }
                                 }
                             },
                             enabled = termo.isNotBlank() && !carregando,
@@ -370,6 +373,7 @@ class MainActivity : ComponentActivity() {
                         if (achados.isNotEmpty()) Text("Toque no produto certo (ver as lojas gasta 1 busca):")
                         achados.forEach { a ->
                             OutlinedButton(
+                                shape = RoundedCornerShape(12.dp),
                                 onClick = {
                                     consultar({ Serp.lojas(applicationContext, a.token) }) {
                                         ofertas = it

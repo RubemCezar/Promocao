@@ -60,6 +60,23 @@ object Serp {
         }
     }
 
+    private val ligacao = setOf("de", "da", "do", "das", "dos", "e", "o", "a", "os", "as", "para", "com", "um", "uma")
+    private val conjunto = setOf("kit", "combo")
+
+    private fun palavras(t: String): List<String> =
+        java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}"), "")
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.isNotEmpty() }
+            .map { if (it.length > 3 && it.endsWith("s")) it.dropLast(1) else it }
+
+    /** O título tem todas as palavras do termo (sem ligar para acento ou plural) e não é um kit que não foi pedido. */
+    fun combina(titulo: String, termo: String): Boolean {
+        val tem = palavras(titulo).toSet()
+        val pedidas = palavras(termo).filter { it !in ligacao }
+        return tem.containsAll(pedidas) && conjunto.none { it in tem && it !in pedidas }
+    }
+
     /** Ofertas de produto novo, da mais barata para a mais cara, pelo total com frete quando informado. */
     fun ofertas(json: String): List<Oferta> {
         val lista = JSONObject(json).optJSONObject("product_results")?.optJSONArray("stores") ?: return emptyList()
