@@ -86,6 +86,19 @@ class MainActivity : ComponentActivity() {
             .onFailure { Toast.makeText(this, "Não consegui abrir o link", Toast.LENGTH_SHORT).show() }
     }
 
+    /** O app do Keepa não recebe links: copia o código do produto e abre o app. Sem o app, abre o site. */
+    private fun abrirKeepa(pagina: String) {
+        val app = packageManager.getLaunchIntentForPackage("com.keepa.mobile")
+        if (app == null) {
+            abrir(pagina)
+            return
+        }
+        getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("código", pagina.takeLast(10)))
+        Toast.makeText(this, "Código copiado. Cole na busca do Keepa.", Toast.LENGTH_LONG).show()
+        runCatching { startActivity(app) }.onFailure { abrir(pagina) }
+    }
+
     private fun copiar(texto: String) {
         getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("endereço", texto))
         Toast.makeText(this, "Endereço copiado", Toast.LENGTH_SHORT).show()
@@ -221,7 +234,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Row {
                     TextButton(onClick = { abrir(p.link) }) { Text("Abrir loja") }
-                    Links.keepa(p.link)?.let { k -> TextButton(onClick = { abrir(k) }) { Text("Ver no Keepa") } }
+                    Links.keepa(p.link)?.let { k -> TextButton(onClick = { abrirKeepa(k) }) { Text("Ver no Keepa") } }
                 }
                 Row {
                     TextButton(onClick = editar) { Text("Editar") }
