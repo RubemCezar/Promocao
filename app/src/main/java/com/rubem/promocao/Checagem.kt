@@ -22,7 +22,7 @@ const val CANAL = "precos"
 object Checagem {
     private val trava = Mutex()
 
-    suspend fun rodar(context: Context) = trava.withLock {
+    suspend fun rodar(context: Context, consultar: Long? = null) = trava.withLock {
         withContext(Dispatchers.IO) {
             val dao = Banco.abrir(context).produtos()
             for (p in dao.todos()) {
@@ -36,7 +36,23 @@ object Checagem {
                 }
                 if (Links.ehAmazon(p.link)) continue
                 var link = p.link
-                val leitura = if (MercadoLivre.eh(link)) {
+                val busca = Serp.item(link)
+                // Itens de busca gastam cota: uma vez por dia, salvo pedido no próprio cartão.
+                if (busca != null && consultar != p.id &&
+                    !Serp.venceu(Serp.tentativa(context, p.id), System.currentTimeMillis())
+                ) continue
+                val leitura = if (busca != null) {
+                    Serp.marcarTentativa(context, p.id)
+                    try {
+                        val (item, oferta) = Serp.atualizar(context, busca)
+                        link = Serp.montar(item)
+                        Leitura.Ok(oferta.total, null)
+                    } catch (e: Serp.Erro) {
+                        Leitura.Falha(e.message.orEmpty())
+                    } catch (e: org.json.JSONException) {
+                        Leitura.Falha("a SerpApi respondeu num formato inesperado")
+                    }
+                } else if (MercadoLivre.eh(link)) {
                     val codigo = MercadoLivre.resolver(link, Leitor::redirecionamento)
                     if (codigo == null) {
                         Leitura.Falha("não achei o código do produto neste link do Mercado Livre")
@@ -81,7 +97,7 @@ object Checagem {
             PackageManager.PERMISSION_GRANTED || android.os.Build.VERSION.SDK_INT < 33
         if (!permitido || !gerente.areNotificationsEnabled()) return false
         val abrir = PendingIntent.getActivity(
-            c, p.id.toInt(), Intent(Intent.ACTION_VIEW, Uri.parse(p.link)),
+            c, p.id.toInt(), Intent(Intent.ACTION_VIEW, Uri.parse(Serp.destino(p.link))),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         gerente.notify(

@@ -7,8 +7,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -113,12 +115,13 @@ class MainActivity : ComponentActivity() {
         var verificando by remember { mutableStateOf(false) }
         var configurando by remember { mutableStateOf(false) }
         var buscando by remember { mutableStateOf(false) }
+        var chaveSerp by remember { mutableStateOf(false) }
 
-        fun verificar() {
+        fun verificar(consultar: Long? = null) {
             if (verificando) return
             verificando = true
             lifecycleScope.launch {
-                try { Checagem.rodar(applicationContext) } finally { verificando = false }
+                try { Checagem.rodar(applicationContext, consultar) } finally { verificando = false }
             }
         }
 
@@ -150,9 +153,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 item {
-                    Row {
-                        TextButton(onClick = { buscando = true }) { Text("Buscar nas lojas") }
-                        TextButton(onClick = { configurando = true }) { Text("Chave do Mercado Livre") }
+                    Column {
+                        Button(onClick = { buscando = true }) { Text("Buscar nas lojas") }
+                        Row {
+                            TextButton(onClick = { chaveSerp = true }) { Text("Chave da SerpApi") }
+                            TextButton(onClick = { configurando = true }) { Text("Chave do Mercado Livre") }
+                        }
                     }
                 }
                 novaVersao.value?.let { v ->
@@ -166,7 +172,7 @@ class MainActivity : ComponentActivity() {
                     Text("Toque em + Produto ou compartilhe um link de loja com o app.")
                 }
                 items(lista, key = { it.id }) { p ->
-                    Cartao(p, { editando = p }, { apagando = p })
+                    Cartao(p, { editando = p }, { apagando = p }, { verificar(p.id) }, verificando)
                 }
             }
         }
@@ -181,7 +187,17 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (buscando) Busca(onFechar = { buscando = false })
+        if (buscando) {
+            Busca(onFechar = { buscando = false }, pedirChave = { chaveSerp = true }) { novo ->
+                buscando = false
+                lifecycleScope.launch {
+                    val id = dao.inserir(novo)
+                    Serp.marcarTentativa(applicationContext, id)
+                }
+            }
+        }
+
+        if (chaveSerp) ChaveSerp(onFechar = { chaveSerp = false })
 
         if (configurando) {
             ChaveMercadoLivre(onFechar = { configurando = false }) {
@@ -204,7 +220,8 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Cartao(p: Produto, editar: () -> Unit, apagar: () -> Unit) {
+    private fun Cartao(p: Produto, editar: () -> Unit, apagar: () -> Unit, consultar: () -> Unit, verificando: Boolean) {
+        val busca = Serp.item(p.link)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(p.nome, style = MaterialTheme.typography.titleMedium)
@@ -232,6 +249,14 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Text("Ainda não verificado")
                 }
+                if (busca != null) {
+                    Text(busca.titulo, style = MaterialTheme.typography.bodySmall)
+                    if (p.ultimo != null) {
+                        Text("Mais barato: ${busca.loja} (${if (busca.comFrete) "total com frete" else "frete não informado"})")
+                    }
+                    Text("Busca automática 1 vez por dia.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = consultar, enabled = !verificando) { Text("Consultar agora (gasta busca)") }
+                }
                 if (MercadoLivre.eh(p.link)) {
                     Text(
                         "Mercado Livre: menor oferta entre vendedores, pela API.",
@@ -239,7 +264,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 Row {
-                    TextButton(onClick = { abrir(p.link) }) { Text("Abrir loja") }
+                    TextButton(onClick = { abrir(Serp.destino(p.link)) }) { Text("Abrir loja") }
                     Links.keepa(p.link)?.let { k -> TextButton(onClick = { abrirKeepa(k) }) { Text("Ver no Keepa") } }
                 }
                 Row {
@@ -251,25 +276,146 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Busca(onFechar: () -> Unit) {
+    private fun Busca(onFechar: () -> Unit, pedirChave: () -> Unit, monitorar: (Produto) -> Unit) {
         var termo by remember { mutableStateOf("") }
+        var alvo by remember { mutableStateOf("") }
+        var carregando by remember { mutableStateOf(false) }
+        var aviso by remember { mutableStateOf<String?>(null) }
+        var achados by remember { mutableStateOf<List<Serp.Achado>>(emptyList()) }
+        var escolhido by remember { mutableStateOf<Serp.Achado?>(null) }
+        var ofertas by remember { mutableStateOf<List<Serp.Oferta>>(emptyList()) }
+        val escopo = rememberCoroutineScope()
+        val falar = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { termo = it }
+        }
+        val valor = if (alvo.isBlank()) 0.0 else Links.lerValor(alvo)
+
+        fun <T> consultar(pedido: () -> T, pronto: (T) -> Unit) {
+            carregando = true
+            aviso = null
+            escopo.launch {
+                try {
+                    pronto(withContext(Dispatchers.IO) { pedido() })
+                } catch (e: Serp.Erro) {
+                    aviso = e.message
+                } catch (e: org.json.JSONException) {
+                    aviso = "a SerpApi respondeu num formato inesperado"
+                } finally {
+                    carregando = false
+                }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = onFechar,
             title = { Text("Buscar nas lojas") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(termo, { termo = it }, label = { Text("O que você quer comprar?") })
-                    Links.buscas(termo).forEach { (nome, pagina) ->
-                        OutlinedButton(
-                            onClick = { abrir(pagina) },
-                            enabled = termo.isNotBlank(),
+                    val produto = escolhido
+                    if (produto == null) {
+                        OutlinedTextField(termo, { termo = it }, label = { Text("O que você quer comprar?") })
+                        TextButton(onClick = {
+                            val pedido = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                            runCatching { falar.launch(pedido) }
+                                .onFailure { aviso = "use o microfone do teclado neste celular" }
+                        }) { Text("🎤 Falar o nome") }
+                        Button(
+                            onClick = {
+                                if (!Serp.temChave(this@MainActivity)) pedirChave()
+                                else consultar({ Serp.buscar(applicationContext, termo) }) {
+                                    achados = it.take(20)
+                                    if (it.isEmpty()) aviso = "nada encontrado"
+                                }
+                            },
+                            enabled = termo.isNotBlank() && !carregando,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text(nome) }
+                        ) { Text("Buscar (gasta 1 busca)") }
+                    } else {
+                        Text(produto.titulo, style = MaterialTheme.typography.titleSmall)
+                        ofertas.forEach { o ->
+                            OutlinedButton(onClick = { abrir(o.link) }, modifier = Modifier.fillMaxWidth(), enabled = o.link.isNotEmpty()) {
+                                Text("${o.loja}: ${Links.dinheiro(o.total)}${if (o.comFrete) "" else " + frete?"}")
+                            }
+                        }
+                        if (ofertas.isNotEmpty()) {
+                            OutlinedTextField(
+                                alvo, { alvo = it }, label = { Text("Preço-alvo (opcional)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            )
+                            Button(
+                                onClick = {
+                                    val melhor = ofertas.first()
+                                    val item = Serp.Item(
+                                        termo.trim(), produto.id, produto.titulo, produto.token,
+                                        melhor.loja, melhor.comFrete, melhor.link,
+                                    )
+                                    monitorar(
+                                        Produto(
+                                            nome = termo.trim(), link = Serp.montar(item), alvo = valor!!,
+                                            ultimo = melhor.total, menor = melhor.total, lidoEm = System.currentTimeMillis(),
+                                        )
+                                    )
+                                },
+                                enabled = valor != null,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Monitorar este produto") }
+                        }
+                        TextButton(onClick = { escolhido = null; ofertas = emptyList(); aviso = null }) { Text("Voltar à lista") }
                     }
-                    Text("Para monitorar, compartilhe o link da oferta escolhida com o Promoção.")
+                    if (carregando) Text("Buscando…")
+                    aviso?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (produto == null) {
+                        if (achados.isNotEmpty()) Text("Toque no produto certo (ver as lojas gasta 1 busca):")
+                        achados.forEach { a ->
+                            OutlinedButton(
+                                onClick = {
+                                    consultar({ Serp.lojas(applicationContext, a.token) }) {
+                                        ofertas = it
+                                        escolhido = a
+                                        if (it.isEmpty()) aviso = "sem ofertas para este produto"
+                                    }
+                                },
+                                enabled = !carregando,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("${a.titulo}\n${a.preco} · ${a.loja}") }
+                        }
+                        Text("Ou abra no navegador, sem gastar busca:")
+                        Links.buscas(termo).forEach { (nome, pagina) ->
+                            TextButton(onClick = { abrir(pagina) }, enabled = termo.isNotBlank()) { Text(nome) }
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = onFechar) { Text("Fechar") } },
+        )
+    }
+
+    @Composable
+    private fun ChaveSerp(onFechar: () -> Unit) {
+        var chave by remember { mutableStateOf("") }
+        val jaTem = remember { Serp.temChave(this) }
+        AlertDialog(
+            onDismissRequest = onFechar,
+            title = { Text("Chave da SerpApi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        chave, { chave = it },
+                        label = { Text(if (jaTem) "Chave (salva)" else "Cole a chave (Private API Key)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                    )
+                    Text("Fica só neste celular e é enviada apenas à SerpApi.")
+                    TextButton(onClick = { abrir("https://serpapi.com/manage-api-key") }) { Text("Abrir a página da chave") }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = chave.isNotBlank(), onClick = { Serp.salvarChave(this, chave); onFechar() }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = onFechar) { Text("Cancelar") } },
         )
     }
 
@@ -319,7 +465,9 @@ class MainActivity : ComponentActivity() {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(nome, { nome = it }, label = { Text("Nome") })
-                    OutlinedTextField(link, { link = it }, label = { Text("Link do produto") }, maxLines = 3)
+                    if (!Serp.eh(p.link)) {
+                        OutlinedTextField(link, { link = it }, label = { Text("Link do produto") }, maxLines = 3)
+                    }
                     OutlinedTextField(
                         alvo, { alvo = it }, label = { Text("Preço-alvo (opcional)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
