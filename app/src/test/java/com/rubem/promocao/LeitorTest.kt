@@ -23,6 +23,12 @@ class LeitorTest {
         assertNull(Links.endereco(Links.erroComEndereco("sem preço", null)))
     }
 
+    @Test fun enderecosDeBusca() {
+        val paginas = Links.buscas("  puxa conversa & café ").map { it.second }
+        assertEquals(3, paginas.size)
+        assertTrue(paginas.all { it.startsWith("https://") && it.endsWith("q=puxa+conversa+%26+caf%C3%A9") })
+    }
+
     @Test fun valores() {
         assertEquals(1299.9, Links.lerValor("R$ 1.299,90")!!, 0.001)
         assertEquals(1299.0, Links.lerValor("1.299")!!, 0.001)

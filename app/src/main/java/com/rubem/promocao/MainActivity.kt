@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
         var apagando by remember { mutableStateOf<Produto?>(null) }
         var verificando by remember { mutableStateOf(false) }
         var configurando by remember { mutableStateOf(false) }
+        var buscando by remember { mutableStateOf(false) }
 
         fun verificar() {
             if (verificando) return
@@ -149,7 +150,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 item {
-                    TextButton(onClick = { configurando = true }) { Text("Chave do Mercado Livre") }
+                    Row {
+                        TextButton(onClick = { buscando = true }) { Text("Buscar nas lojas") }
+                        TextButton(onClick = { configurando = true }) { Text("Chave do Mercado Livre") }
+                    }
                 }
                 novaVersao.value?.let { v ->
                     item {
@@ -176,6 +180,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        if (buscando) Busca(onFechar = { buscando = false })
 
         if (configurando) {
             ChaveMercadoLivre(onFechar = { configurando = false }) {
@@ -242,6 +248,29 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun Busca(onFechar: () -> Unit) {
+        var termo by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = onFechar,
+            title = { Text("Buscar nas lojas") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(termo, { termo = it }, label = { Text("O que você quer comprar?") })
+                    Links.buscas(termo).forEach { (nome, pagina) ->
+                        OutlinedButton(
+                            onClick = { abrir(pagina) },
+                            enabled = termo.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(nome) }
+                    }
+                    Text("Para monitorar, compartilhe o link da oferta escolhida com o Promoção.")
+                }
+            },
+            confirmButton = { TextButton(onClick = onFechar) { Text("Fechar") } },
+        )
     }
 
     @Composable

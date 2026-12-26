@@ -64,6 +64,16 @@ object Links {
 
     fun endereco(erro: String): String? = erro.substringAfter(PAROU, "").ifEmpty { null }
 
+    /** Páginas de busca, abertas no navegador. O app não lê os resultados. */
+    fun buscas(termo: String): List<Pair<String, String>> {
+        val q = java.net.URLEncoder.encode(termo.trim(), "UTF-8")
+        return listOf(
+            "Google Shopping" to "https://www.google.com/search?tbm=shop&q=$q",
+            "Buscapé" to "https://www.buscape.com.br/search?q=$q",
+            "Zoom" to "https://www.zoom.com.br/search?q=$q",
+        )
+    }
+
     /** Sem alvo (0), avisa em qualquer queda desde a última leitura; com alvo, ao chegar nele ou cair mais. */
     fun deveAvisar(preco: Double, alvo: Double, ultimo: Double?, avisado: Double?): Boolean =
         if (alvo <= 0) ultimo != null && preco < ultimo - 0.001
