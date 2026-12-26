@@ -22,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
         var editando by remember { mutableStateOf<Produto?>(null) }
         var apagando by remember { mutableStateOf<Produto?>(null) }
         var verificando by remember { mutableStateOf(false) }
+        var configurando by remember { mutableStateOf(false) }
 
         fun verificar() {
             if (verificando) return
@@ -133,6 +135,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                item {
+                    TextButton(onClick = { configurando = true }) { Text("Chave do Mercado Livre") }
+                }
                 novaVersao.value?.let { v ->
                     item {
                         Button(onClick = { atualizar(v) }, enabled = !baixando.value, modifier = Modifier.fillMaxWidth()) {
@@ -156,6 +161,13 @@ class MainActivity : ComponentActivity() {
                     if (novo.id == 0L) dao.inserir(novo) else dao.atualizar(novo)
                     verificar()
                 }
+            }
+        }
+
+        if (configurando) {
+            ChaveMercadoLivre(onFechar = { configurando = false }) {
+                configurando = false
+                verificar()
             }
         }
 
@@ -201,6 +213,12 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Text("Ainda não verificado")
                 }
+                if (MercadoLivre.eh(p.link)) {
+                    Text(
+                        "Mercado Livre: menor oferta entre vendedores, pela API.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Row {
                     TextButton(onClick = { abrir(p.link) }) { Text("Abrir loja") }
                     Links.keepa(p.link)?.let { k -> TextButton(onClick = { abrir(k) }) { Text("Ver no Keepa") } }
@@ -211,6 +229,37 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun ChaveMercadoLivre(onFechar: () -> Unit, onSalvo: () -> Unit) {
+        var id by remember { mutableStateOf(MercadoLivre.id(this)) }
+        var chave by remember { mutableStateOf("") }
+        val jaTem = remember { MercadoLivre.temChave(this) }
+        AlertDialog(
+            onDismissRequest = onFechar,
+            title = { Text("Chave do Mercado Livre") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(id, { id = it }, label = { Text("ID do aplicativo (App ID)") }, singleLine = true)
+                    OutlinedTextField(
+                        chave, { chave = it },
+                        label = { Text(if (jaTem) "Chave secreta (salva)" else "Chave secreta (Client Secret)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                    )
+                    Text("Fica só neste celular e é enviada apenas ao Mercado Livre.")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = id.isNotBlank() && (jaTem || chave.isNotBlank()),
+                    onClick = { MercadoLivre.salvar(this, id, chave); onSalvo() },
+                ) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = onFechar) { Text("Cancelar") } },
+        )
     }
 
     @Composable

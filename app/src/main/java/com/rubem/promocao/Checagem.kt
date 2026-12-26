@@ -35,10 +35,22 @@ object Checagem {
                     )
                 }
                 if (Links.ehAmazon(p.link)) continue
-                val leitura = Leitor.ler(p.link)
+                var link = p.link
+                val leitura = if (MercadoLivre.eh(link)) {
+                    val codigo = MercadoLivre.resolver(link, Leitor::redirecionamento)
+                    if (codigo == null) {
+                        Leitura.Falha("não achei o código do produto neste link do Mercado Livre")
+                    } else {
+                        link = MercadoLivre.limpo(codigo)
+                        MercadoLivre.ler(context, codigo)
+                    }
+                } else {
+                    Leitor.ler(link)
+                }
                 // Relê o item: o usuário pode ter editado ou apagado enquanto a página carregava.
-                val atual = dao.um(p.id) ?: continue
+                var atual = dao.um(p.id) ?: continue
                 if (atual.link != p.link) continue
+                atual = atual.copy(link = link)
                 when (leitura) {
                     is Leitura.Falha -> dao.atualizar(atual.copy(erro = Links.erroComEndereco(leitura.motivo, leitura.onde)))
                     is Leitura.Ok -> {
