@@ -8,7 +8,8 @@ import java.net.URL
 
 sealed interface Leitura {
     data class Ok(val preco: Double, val titulo: String?) : Leitura
-    data class Falha(val motivo: String) : Leitura
+    /** [onde] é o endereço final em que a leitura parou, depois dos redirecionamentos. */
+    data class Falha(val motivo: String, val onde: String? = null) : Leitura
 }
 
 /** Lê apenas dados de preço que a própria página publica em formato estruturado. Nunca adivinha pelo texto. */
@@ -50,7 +51,7 @@ object Leitor {
                     atual = URL(URL(atual), destino).toString()
                     if (!atual.startsWith("https://")) return Leitura.Falha("link sem conexão segura")
                 } else {
-                    if (codigo != 200) return Leitura.Falha("a loja recusou a leitura (erro $codigo)")
+                    if (codigo != 200) return Leitura.Falha("a loja recusou a leitura (erro $codigo)", atual)
                     val bytes = c.inputStream.use { entrada ->
                         val saida = java.io.ByteArrayOutputStream()
                         val bloco = ByteArray(16384)
@@ -63,7 +64,8 @@ object Leitor {
                     }
                     val charset = c.contentType?.substringAfter("charset=", "")?.substringBefore(';')?.trim()?.trim('"')
                     val doc = Jsoup.parse(bytes.inputStream(), charset?.ifEmpty { null }, atual)
-                    return interpretar(doc.outerHtml())
+                    val lido = interpretar(doc.outerHtml())
+                    return if (lido is Leitura.Falha) lido.copy(onde = atual) else lido
                 }
             } finally {
                 c.disconnect()

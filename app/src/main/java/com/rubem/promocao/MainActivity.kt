@@ -1,6 +1,8 @@
 package com.rubem.promocao
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -20,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +83,11 @@ class MainActivity : ComponentActivity() {
     private fun abrir(link: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
             .onFailure { Toast.makeText(this, "Não consegui abrir o link", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun copiar(texto: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("endereço", texto))
+        Toast.makeText(this, "Endereço copiado", Toast.LENGTH_SHORT).show()
     }
 
     @Composable
@@ -175,7 +183,16 @@ class MainActivity : ComponentActivity() {
                     Text("Amazon: o aviso vem do Keepa. Crie o alerta lá.")
                     if (p.erro != null && Links.ehCurto(p.link)) Text("Falhou: ${p.erro}", color = MaterialTheme.colorScheme.error)
                 } else if (p.erro != null) {
-                    Text("Falhou: ${p.erro}", color = MaterialTheme.colorScheme.error)
+                    Text("Falhou: ${Links.motivo(p.erro)}", color = MaterialTheme.colorScheme.error)
+                    Links.endereco(p.erro)?.let { onde ->
+                        Text(
+                            "Parou em: $onde",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(onClick = { copiar(onde) }) { Text("Copiar endereço") }
+                    }
                     if (p.ultimo != null) Text("Última leitura certa: ${Links.dinheiro(p.ultimo)} em $data")
                 } else if (p.ultimo != null) {
                     Text(Links.dinheiro(p.ultimo), style = MaterialTheme.typography.headlineSmall)

@@ -40,7 +40,7 @@ object Checagem {
                 val atual = dao.um(p.id) ?: continue
                 if (atual.link != p.link) continue
                 when (leitura) {
-                    is Leitura.Falha -> dao.atualizar(atual.copy(erro = leitura.motivo))
+                    is Leitura.Falha -> dao.atualizar(atual.copy(erro = Links.erroComEndereco(leitura.motivo, leitura.onde)))
                     is Leitura.Ok -> {
                         val preco = leitura.preco
                         var avisado = atual.avisado

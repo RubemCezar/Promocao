@@ -16,6 +16,13 @@ class LeitorTest {
     @Test fun naoAdivinhaPeloTexto() = assertNull(preco("<body>Por apenas R$ 9,90</body>"))
     @Test fun variosItempropFalham() = assertNull(preco("""<i itemprop="price" content="1"></i><i itemprop="price" content="2"></i>"""))
 
+    @Test fun enderecoNoErro() {
+        val e = Links.erroComEndereco("sem preço", "https://loja.com/p?a=1")
+        assertEquals("sem preço", Links.motivo(e))
+        assertEquals("https://loja.com/p?a=1", Links.endereco(e))
+        assertNull(Links.endereco(Links.erroComEndereco("sem preço", null)))
+    }
+
     @Test fun valores() {
         assertEquals(1299.9, Links.lerValor("R$ 1.299,90")!!, 0.001)
         assertEquals(1299.0, Links.lerValor("1.299")!!, 0.001)

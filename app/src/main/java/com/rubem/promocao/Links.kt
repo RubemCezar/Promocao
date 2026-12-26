@@ -54,6 +54,16 @@ object Links {
         return t.toDoubleOrNull()?.takeIf { it > 0 && it.isFinite() }
     }
 
+    private const val PAROU = "\nParou em: "
+
+    /** Guarda o endereço junto do motivo, no mesmo campo, para não mudar o banco. */
+    fun erroComEndereco(motivo: String, onde: String?): String =
+        if (onde == null) motivo else motivo + PAROU + onde
+
+    fun motivo(erro: String): String = erro.substringBefore(PAROU)
+
+    fun endereco(erro: String): String? = erro.substringAfter(PAROU, "").ifEmpty { null }
+
     /** Sem alvo (0), avisa em qualquer queda desde a última leitura; com alvo, ao chegar nele ou cair mais. */
     fun deveAvisar(preco: Double, alvo: Double, ultimo: Double?, avisado: Double?): Boolean =
         if (alvo <= 0) ultimo != null && preco < ultimo - 0.001
