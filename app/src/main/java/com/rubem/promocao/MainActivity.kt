@@ -1,0 +1,242 @@
+package com.rubem.promocao
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    private val compartilhado = mutableStateOf<String?>(null)
+    private val pedirAviso = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receber(intent)
+        if (Build.VERSION.SDK_INT >= 33) pedirAviso.launch(Manifest.permission.POST_NOTIFICATIONS)
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF1B7F4B))) {
+                Tela()
+            }
+        }
+    }
+
+    private val novaVersao = mutableStateOf<Atualizador.Versao?>(null)
+    private val baixando = mutableStateOf(false)
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            novaVersao.value = withContext(Dispatchers.IO) { Atualizador.buscar(applicationContext) }
+        }
+    }
+
+    private fun atualizar(v: Atualizador.Versao) {
+        baixando.value = true
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { Atualizador.baixarEInstalar(applicationContext, v) }
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, "Falha ao atualizar. Tente de novo.", Toast.LENGTH_LONG).show()
+            } finally {
+                baixando.value = false
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receber(intent)
+    }
+
+    private fun receber(i: Intent) {
+        if (i.action != Intent.ACTION_SEND) return
+        compartilhado.value = i.getStringExtra(Intent.EXTRA_TEXT)?.let(Links::extrair)
+    }
+
+    private fun abrir(link: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+            .onFailure { Toast.makeText(this, "Não consegui abrir o link", Toast.LENGTH_SHORT).show() }
+    }
+
+    @Composable
+    private fun Tela() {
+        val dao = remember { Banco.abrir(this).produtos() }
+        val lista by dao.observar().collectAsState(initial = emptyList())
+        var editando by remember { mutableStateOf<Produto?>(null) }
+        var apagando by remember { mutableStateOf<Produto?>(null) }
+        var verificando by remember { mutableStateOf(false) }
+
+        fun verificar() {
+            if (verificando) return
+            verificando = true
+            lifecycleScope.launch {
+                try { Checagem.rodar(applicationContext) } finally { verificando = false }
+            }
+        }
+
+        LaunchedEffect(compartilhado.value) {
+            compartilhado.value?.let {
+                editando = Produto(nome = "", link = it, alvo = 0.0)
+                compartilhado.value = null
+            }
+        }
+
+        Scaffold(
+            floatingActionButton = {
+                ExtendedFloatingActionButton(onClick = { editando = Produto(nome = "", link = "", alvo = 0.0) }) {
+                    Text("+ Produto")
+                }
+            },
+        ) { margem ->
+            LazyColumn(
+                Modifier.padding(margem).fillMaxSize(),
+                contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Promoção", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                        Button(onClick = { verificar() }, enabled = !verificando) {
+                            Text(if (verificando) "Verificando…" else "Verificar agora")
+                        }
+                    }
+                }
+                novaVersao.value?.let { v ->
+                    item {
+                        Button(onClick = { atualizar(v) }, enabled = !baixando.value, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (baixando.value) "Baixando…" else "Atualizar (versão ${v.codigo})")
+                        }
+                    }
+                }
+                if (lista.isEmpty()) item {
+                    Text("Toque em + Produto ou compartilhe um link de loja com o app.")
+                }
+                items(lista, key = { it.id }) { p ->
+                    Cartao(p, { editando = p }, { apagando = p })
+                }
+            }
+        }
+
+        editando?.let { p ->
+            Formulario(p, onFechar = { editando = null }) { novo ->
+                editando = null
+                lifecycleScope.launch {
+                    if (novo.id == 0L) dao.inserir(novo) else dao.atualizar(novo)
+                    verificar()
+                }
+            }
+        }
+
+        apagando?.let { p ->
+            AlertDialog(
+                onDismissRequest = { apagando = null },
+                title = { Text("Apagar produto?") },
+                text = { Text(p.nome) },
+                confirmButton = {
+                    TextButton(onClick = { apagando = null; lifecycleScope.launch { dao.apagar(p) } }) { Text("Apagar") }
+                },
+                dismissButton = { TextButton(onClick = { apagando = null }) { Text("Cancelar") } },
+            )
+        }
+    }
+
+    @Composable
+    private fun Cartao(p: Produto, editar: () -> Unit, apagar: () -> Unit) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(p.nome, style = MaterialTheme.typography.titleMedium)
+                Text("Alvo: ${Links.dinheiro(p.alvo)}")
+                val data = p.lidoEm?.let { SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR")).format(Date(it)) }
+                if (Links.ehAmazon(p.link)) {
+                    Text("Amazon: o aviso vem do Keepa. Crie o alerta lá.")
+                    if (p.erro != null && Links.ehCurto(p.link)) Text("Falhou: ${p.erro}", color = MaterialTheme.colorScheme.error)
+                } else if (p.erro != null) {
+                    Text("Falhou: ${p.erro}", color = MaterialTheme.colorScheme.error)
+                    if (p.ultimo != null) Text("Última leitura certa: ${Links.dinheiro(p.ultimo)} em $data")
+                } else if (p.ultimo != null) {
+                    Text(Links.dinheiro(p.ultimo), style = MaterialTheme.typography.headlineSmall)
+                    Text("Menor visto: ${Links.dinheiro(p.menor ?: p.ultimo)} · lido em $data")
+                    if (p.ultimo <= p.alvo + 0.001) Text("Chegou no alvo", color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Text("Ainda não verificado")
+                }
+                Row {
+                    TextButton(onClick = { abrir(p.link) }) { Text("Abrir loja") }
+                    Links.keepa(p.link)?.let { k -> TextButton(onClick = { abrir(k) }) { Text("Ver no Keepa") } }
+                }
+                Row {
+                    TextButton(onClick = editar) { Text("Editar") }
+                    TextButton(onClick = apagar) { Text("Apagar") }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Formulario(p: Produto, onFechar: () -> Unit, onSalvar: (Produto) -> Unit) {
+        var nome by remember(p) { mutableStateOf(p.nome) }
+        var link by remember(p) { mutableStateOf(p.link) }
+        var alvo by remember(p) {
+            mutableStateOf(if (p.alvo > 0) String.format(Locale("pt", "BR"), "%.2f", p.alvo) else "")
+        }
+        val linkOk = Links.extrair(link)
+        val valor = Links.lerValor(alvo)
+        AlertDialog(
+            onDismissRequest = onFechar,
+            title = { Text(if (p.id == 0L) "Novo produto" else "Editar produto") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(nome, { nome = it }, label = { Text("Nome") })
+                    OutlinedTextField(link, { link = it }, label = { Text("Link do produto") }, maxLines = 3)
+                    OutlinedTextField(
+                        alvo, { alvo = it }, label = { Text("Preço-alvo (R$)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    )
+                    if (linkOk != null && Links.ehAmazon(linkOk) && !Links.ehCurto(linkOk) && Links.keepa(linkOk) == null) {
+                        Text("Para o botão do Keepa, use o link completo da amazon.com.br (com /dp/).")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = nome.isNotBlank() && linkOk != null && valor != null,
+                    onClick = {
+                        val mesmoLink = linkOk == p.link
+                        val base = if (mesmoLink) p else Produto(id = p.id, nome = "", link = "", alvo = 0.0)
+                        onSalvar(
+                            base.copy(
+                                nome = nome.trim(), link = linkOk!!, alvo = valor!!,
+                                avisado = if (mesmoLink && valor == p.alvo) p.avisado else null,
+                            )
+                        )
+                    },
+                ) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = onFechar) { Text("Cancelar") } },
+        )
+    }
+}
