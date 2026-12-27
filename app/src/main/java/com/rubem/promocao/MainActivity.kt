@@ -227,7 +227,11 @@ class MainActivity : ComponentActivity() {
                 editando = null
                 lifecycleScope.launch {
                     val id = if (p.id == 0L) dao.inserir(Produto(nome = nome, link = link!!, alvo = alvo))
-                    else p.id.also { dao.editar(it, nome, link, alvo) }
+                    else p.id.also {
+                        dao.editar(it, nome, link, alvo)
+                        // Produto trocado: não espera o dia seguinte para a primeira busca.
+                        if (link != null && link != p.link) Serp.esquecer(applicationContext, it)
+                    }
                     verificar(id)
                 }
             }
@@ -277,8 +281,12 @@ class MainActivity : ComponentActivity() {
                 Text(p.nome, style = MaterialTheme.typography.titleMedium)
                 Text(if (p.alvo > 0) "Alvo: ${Links.dinheiro(p.alvo)}" else "Sem alvo: avisa em qualquer queda")
                 val data = p.lidoEm?.let { SimpleDateFormat("dd/MM HH:mm", Locale("pt", "BR")).format(Date(it)) }
-                if (Links.ehAmazon(p.link)) {
-                    Text("Amazon: o aviso vem do Keepa. Crie o alerta lá.")
+                val pelaSerp = Amazon.codigo(p.link) != null && Serp.temChave(this@MainActivity)
+                if (Links.ehAmazon(p.link) && !pelaSerp) {
+                    Text(
+                        if (Amazon.codigo(p.link) != null) "Amazon: salve a chave da SerpApi em Configurar para o app ler o preço."
+                        else "Amazon: o app só lê link completo da amazon.com.br. Crie o alerta no Keepa."
+                    )
                     if (p.erro != null && Links.ehCurto(p.link)) Text("Falhou: ${p.erro}", color = MaterialTheme.colorScheme.error)
                 } else if (p.erro != null) {
                     Text("Falhou: ${Links.motivo(p.erro)}", color = MaterialTheme.colorScheme.error)
@@ -309,6 +317,12 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                if (pelaSerp) {
+                    Text(
+                        "Amazon: menor preço com frete grátis, em qualquer prazo (pode exigir Prime). Busca 1 vez por dia.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 if (MercadoLivre.eh(p.link)) {
                     Text(
                         "Mercado Livre: menor oferta entre vendedores, pela API.",
@@ -318,8 +332,8 @@ class MainActivity : ComponentActivity() {
                 FlowRow {
                     TextButton(onClick = { abrir(Serp.destino(p.link)) }) { Text("Abrir loja") }
                     Links.keepa(p.link)?.let { k -> TextButton(onClick = { abrirKeepa(k) }) { Text("Ver no Keepa") } }
-                    if (busca != null) {
-                        TextButton(onClick = consultar, enabled = !verificando) { Text("Consultar agora (gasta ${gasto(busca.paginas)})") }
+                    if (busca != null || pelaSerp) {
+                        TextButton(onClick = consultar, enabled = !verificando) { Text("Consultar agora (gasta ${gasto(busca?.paginas ?: 1)})") }
                     }
                     TextButton(onClick = editar) { Text("Editar") }
                     TextButton(onClick = apagar) { Text("Apagar") }

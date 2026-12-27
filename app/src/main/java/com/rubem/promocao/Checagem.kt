@@ -37,16 +37,33 @@ object Checagem {
         }
     }
 
-    private suspend fun verificar(context: Context, dao: ProdutoDao, p: Produto, forcar: Boolean) {
+    private suspend fun verificar(context: Context, dao: ProdutoDao, salvo: Produto, forcar: Boolean) {
+        var p = salvo
         if (Links.ehCurto(p.link)) {
             val completo = Links.expandir(p.link, Leitor::redirecionamento)
             dao.gravarLink(p.id, p.link, completo ?: p.link, if (completo == null) "não consegui converter o link curto" else null)
+            if (completo == null) return
+            p = dao.um(p.id) ?: return
         }
-        if (Links.ehAmazon(p.link)) return
+        // Amazon só é lida pela SerpApi (link completo da amazon.com.br e chave salva); sem isso, fica com o Keepa.
+        val amazon = Amazon.codigo(p.link)
+        if (Links.ehAmazon(p.link) && (amazon == null || !Serp.temChave(context))) return
         var link = p.link
         var detalhe: String? = null
         val busca = Serp.item(link)
-        val leitura = if (busca != null) {
+        val leitura = if (amazon != null) {
+            val antes = Serp.tentativa(context, p.id)
+            val agora = System.currentTimeMillis()
+            if (!forcar && !Serp.venceu(maxOf(antes, p.lidoEm ?: 0L), agora)) return
+            Serp.marcarTentativa(context, p.id, agora)
+            detalhe = "Amazon, frete grátis"
+            try {
+                Amazon.escolher(Amazon.ler(context, amazon))
+            } catch (e: Serp.Erro) {
+                if (!e.gastou) Serp.marcarTentativa(context, p.id, antes)
+                Leitura.Falha(e.message.orEmpty())
+            }
+        } else if (busca != null) {
             val antes = Serp.tentativa(context, p.id)
             val agora = System.currentTimeMillis()
             if (!forcar && !Serp.venceu(maxOf(antes, p.lidoEm ?: 0L), agora)) return

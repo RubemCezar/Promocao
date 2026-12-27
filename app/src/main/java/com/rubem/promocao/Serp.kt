@@ -197,7 +197,7 @@ object Serp {
     }
 
     // A chave vai no endereço (exigência da SerpApi): nenhuma mensagem de erro pode incluir o endereço.
-    private fun pedir(c: Context, consulta: String): String {
+    internal fun pedir(c: Context, consulta: String): String {
         if (!temChave(c)) throw Erro("falta configurar a chave da SerpApi")
         var enviado = false
         val status: Int

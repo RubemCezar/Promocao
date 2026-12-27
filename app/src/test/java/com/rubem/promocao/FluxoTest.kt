@@ -192,4 +192,28 @@ class FluxoTest {
         assertNull(um(id).avisado)
         assertFalse(Checagem.testarAviso(c))
     }
+
+    private fun amazon(preco: Double) =
+        """{"product_results":{"extracted_price":$preco,"delivery":["Entrega GRÁTIS"]}}"""
+
+    @Test fun amazonLeUmaVezPorDiaEAvisaNaQueda() {
+        responder = { 200 to amazon(44.65) }
+        val id = runBlocking {
+            dao.inserir(Produto(nome = "Jogo", link = "https://www.amazon.com.br/dp/6556163457", alvo = 0.0, ultimo = 48.0, menor = 48.0))
+        }
+        rodar()
+        rodar()
+        assertEquals(1, pedidos.size)
+        assertTrue(pedidos[0], "engine=amazon_product" in pedidos[0] && "asin=6556163457" in pedidos[0])
+        assertEquals(44.65, um(id).ultimo!!, 0.001)
+        assertTrue(avisos()[0], avisos()[0].startsWith("Baixou: R$ 44,65|Jogo · Amazon, frete grátis"))
+    }
+
+    @Test fun amazonSemChaveNaoConsulta() {
+        Serp.salvarChave(c, "")
+        val id = runBlocking { dao.inserir(Produto(nome = "J", link = "https://www.amazon.com.br/dp/6556163457", alvo = 0.0)) }
+        rodar()
+        assertEquals(0, pedidos.size)
+        assertNull(um(id).erro)
+    }
 }
