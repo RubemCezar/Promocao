@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,91 +24,105 @@ const val CANAL = "precos"
 object Checagem {
     private val trava = Mutex()
 
-    suspend fun rodar(context: Context, consultar: Long? = null) = trava.withLock {
+    /** Verifica todos os produtos, ou só [so]. [forcar] ignora o limite de uma busca por dia. */
+    suspend fun rodar(context: Context, so: Long? = null, forcar: Boolean = false) = trava.withLock {
         withContext(Dispatchers.IO) {
             val dao = Banco.abrir(context).produtos()
-            for (p in dao.todos()) {
-                if (Links.ehCurto(p.link)) {
-                    val completo = Links.expandir(p.link, Leitor::redirecionamento)
-                    val atual = dao.um(p.id) ?: continue
-                    if (atual.link == p.link) dao.atualizar(
-                        if (completo != null) atual.copy(link = completo, erro = null)
-                        else atual.copy(erro = "não consegui converter o link curto")
-                    )
-                }
-                if (Links.ehAmazon(p.link)) continue
-                var link = p.link
-                val busca = Serp.item(link)
-                // Itens de busca gastam cota: uma vez por dia, salvo pedido no próprio cartão.
-                if (busca != null && consultar != p.id &&
-                    !Serp.venceu(Serp.tentativa(context, p.id), System.currentTimeMillis())
-                ) continue
-                val leitura = if (busca != null) {
-                    Serp.marcarTentativa(context, p.id)
-                    try {
-                        val (item, oferta) = Serp.atualizar(context, busca)
-                        link = Serp.montar(item)
-                        Leitura.Ok(oferta.total, null)
-                    } catch (e: Serp.Erro) {
-                        Leitura.Falha(e.message.orEmpty())
-                    } catch (e: org.json.JSONException) {
-                        Leitura.Falha("a SerpApi respondeu num formato inesperado")
-                    }
-                } else if (MercadoLivre.eh(link)) {
-                    val codigo = MercadoLivre.resolver(link, Leitor::redirecionamento)
-                    if (codigo == null) {
-                        Leitura.Falha("não achei o código do produto neste link do Mercado Livre")
-                    } else {
-                        link = MercadoLivre.limpo(codigo)
-                        MercadoLivre.ler(context, codigo)
-                    }
-                } else {
-                    Leitor.ler(link)
-                }
-                // Relê o item: o usuário pode ter editado ou apagado enquanto a página carregava.
-                var atual = dao.um(p.id) ?: continue
-                if (atual.link != p.link) continue
-                atual = atual.copy(link = link)
-                when (leitura) {
-                    is Leitura.Falha -> dao.atualizar(atual.copy(erro = Links.erroComEndereco(leitura.motivo, leitura.onde)))
-                    is Leitura.Ok -> {
-                        val preco = leitura.preco
-                        var avisado = atual.avisado
-                        if (atual.alvo <= 0 || preco > atual.alvo + 0.001) avisado = null
-                        if (Links.deveAvisar(preco, atual.alvo, atual.ultimo, avisado)) {
-                            if (notificar(context, atual, preco) && atual.alvo > 0) avisado = preco
-                        }
-                        dao.atualizar(
-                            atual.copy(
-                                ultimo = preco,
-                                menor = minOf(preco, atual.menor ?: preco),
-                                lidoEm = System.currentTimeMillis(),
-                                erro = null,
-                                avisado = avisado,
-                            )
-                        )
-                    }
-                }
+            val lista = if (so != null) listOfNotNull(dao.um(so)) else dao.todos()
+            for (p in lista) {
+                ensureActive()
+                // Um item começado termina e é gravado mesmo se a tela fechar: a busca já pode ter gasto cota.
+                withContext(NonCancellable) { verificar(context, dao, p, forcar) }
             }
         }
     }
 
-    private fun notificar(c: Context, p: Produto, preco: Double): Boolean {
+    private suspend fun verificar(context: Context, dao: ProdutoDao, p: Produto, forcar: Boolean) {
+        if (Links.ehCurto(p.link)) {
+            val completo = Links.expandir(p.link, Leitor::redirecionamento)
+            dao.gravarLink(p.id, p.link, completo ?: p.link, if (completo == null) "não consegui converter o link curto" else null)
+        }
+        if (Links.ehAmazon(p.link)) return
+        var link = p.link
+        var detalhe: String? = null
+        val busca = Serp.item(link)
+        val leitura = if (busca != null) {
+            val antes = Serp.tentativa(context, p.id)
+            val agora = System.currentTimeMillis()
+            if (!forcar && !Serp.venceu(maxOf(antes, p.lidoEm ?: 0L), agora)) return
+            Serp.marcarTentativa(context, p.id, agora)
+            try {
+                val (item, oferta) = Serp.atualizar(context, busca)
+                link = Serp.montar(item)
+                detalhe = "${oferta.loja}, ${oferta.frete}"
+                Leitura.Ok(oferta.total, null)
+            } catch (e: Serp.Erro) {
+                // Sem gasto (sem rede, sem chave, cota esgotada): tenta de novo no próximo ciclo.
+                if (!e.gastou) Serp.marcarTentativa(context, p.id, antes)
+                Leitura.Falha(e.message.orEmpty())
+            }
+        } else if (MercadoLivre.eh(link)) {
+            val codigo = MercadoLivre.resolver(link, Leitor::redirecionamento)
+            if (codigo == null) {
+                Leitura.Falha("não achei o código do produto neste link do Mercado Livre")
+            } else {
+                link = MercadoLivre.limpo(codigo)
+                MercadoLivre.ler(context, codigo)
+            }
+        } else {
+            Leitor.ler(link)
+        }
+        // Relê o item: o usuário pode ter editado ou apagado enquanto a página carregava.
+        val atual = dao.um(p.id)?.takeIf { it.link == p.link } ?: return
+        when (leitura) {
+            is Leitura.Falha -> dao.gravarLink(p.id, p.link, link, Links.erroComEndereco(leitura.motivo, leitura.onde))
+            is Leitura.Ok -> {
+                val preco = leitura.preco
+                var avisado = atual.avisado
+                if (atual.alvo <= 0 || preco > atual.alvo + 0.001) avisado = null
+                if (Links.deveAvisar(preco, atual.alvo, atual.ultimo, avisado)) {
+                    if (notificar(context, atual.copy(link = link), preco, detalhe) && atual.alvo > 0) avisado = preco
+                }
+                dao.gravarPreco(p.id, p.link, link, preco, System.currentTimeMillis(), avisado)
+            }
+        }
+    }
+
+    fun podeAvisar(c: Context): Boolean {
         val gerente = c.getSystemService(NotificationManager::class.java)
-        val permitido = ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED || android.os.Build.VERSION.SDK_INT < 33
-        if (!permitido || !gerente.areNotificationsEnabled()) return false
-        val abrir = PendingIntent.getActivity(
-            c, p.id.toInt(), Intent(Intent.ACTION_VIEW, Uri.parse(Serp.destino(p.link))),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        val permitido = android.os.Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        return permitido && gerente.areNotificationsEnabled() &&
+            gerente.getNotificationChannel(CANAL)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    private fun notificar(c: Context, p: Produto, preco: Double, detalhe: String?): Boolean {
+        val caiu = p.ultimo != null && preco < p.ultimo - 0.001
+        val texto = listOfNotNull(
+            p.nome,
+            detalhe,
+            if (caiu) "era ${Links.dinheiro(p.ultimo!!)}" else null,
+        ).joinToString(" · ")
+        return mostrar(
+            c, p.id.toInt(), (if (caiu) "Baixou: " else "Chegou no alvo: ") + Links.dinheiro(preco), texto,
+            Intent(Intent.ACTION_VIEW, Uri.parse(Serp.destino(p.link))),
         )
-        gerente.notify(
-            p.id.toInt(),
+    }
+
+    fun testarAviso(c: Context): Boolean =
+        mostrar(c, 0, "Aviso de teste", "Os avisos do Promoção estão funcionando.", Intent(c, MainActivity::class.java))
+
+    private fun mostrar(c: Context, id: Int, titulo: String, texto: String, abrir: Intent): Boolean {
+        if (!podeAvisar(c)) return false
+        val toque = PendingIntent.getActivity(c, id, abrir, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        c.getSystemService(NotificationManager::class.java).notify(
+            id,
             NotificationCompat.Builder(c, CANAL)
                 .setSmallIcon(R.drawable.aviso)
-                .setContentTitle("Baixou: ${Links.dinheiro(preco)}")
-                .setContentText(if (p.alvo <= 0 && p.ultimo != null) "${p.nome} (era ${Links.dinheiro(p.ultimo)})" else p.nome)
-                .setContentIntent(abrir)
+                .setContentTitle(titulo)
+                .setContentText(texto)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+                .setContentIntent(toque)
                 .setAutoCancel(true)
                 .build(),
         )

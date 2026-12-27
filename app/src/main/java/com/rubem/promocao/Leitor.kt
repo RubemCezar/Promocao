@@ -3,6 +3,7 @@ package com.rubem.promocao
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -63,8 +64,8 @@ object Leitor {
                         saida.toByteArray()
                     }
                     val charset = c.contentType?.substringAfter("charset=", "")?.substringBefore(';')?.trim()?.trim('"')
-                    val doc = Jsoup.parse(bytes.inputStream(), charset?.ifEmpty { null }, atual)
-                    val lido = interpretar(doc.outerHtml())
+                        ?.takeIf { runCatching { java.nio.charset.Charset.isSupported(it) }.getOrDefault(false) }
+                    val lido = interpretar(Jsoup.parse(bytes.inputStream(), charset, atual))
                     return if (lido is Leitura.Falha) lido.copy(onde = atual) else lido
                 }
             } finally {
@@ -74,23 +75,26 @@ object Leitor {
         return Leitura.Falha("redirecionamentos demais")
     }
 
-    fun interpretar(html: String): Leitura {
-        val doc = Jsoup.parse(html)
+    fun interpretar(html: String): Leitura = interpretar(Jsoup.parse(html))
+
+    private fun interpretar(doc: Document): Leitura {
         val titulo = doc.selectFirst("meta[property=og:title]")?.attr("content")?.ifBlank { null }
             ?: doc.title().ifBlank { null }
 
         // 1) JSON-LD: só o primeiro produto da página (os demais costumam ser "relacionados").
-        for (script in doc.select("script[type=application/ld+json]")) {
-            val produto = acharProduto(parse(script.data()) ?: continue) ?: continue
-            val ofertas = lista(produto.opt("offers"))
-            if (ofertas.isEmpty()) continue
-            val disponiveis = ofertas.filterNot { esgotado(it.optString("availability")) }
+        // Se ele se repetir em outro bloco com o mesmo nome, o outro bloco também vale.
+        val produtos = doc.select("script[type=application/ld+json]")
+            .mapNotNull { parse(it.data()) }.flatMap { acharProdutos(it) }
+        val nome = produtos.firstOrNull()?.let { texto(it, "name") }.orEmpty()
+        val mesmos = produtos.filterIndexed { i, p -> i == 0 || (nome.isNotEmpty() && texto(p, "name").equals(nome, true)) }
+        val ofertas = mesmos.map { ofertasDe(it) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        if (ofertas.isNotEmpty()) {
+            val disponiveis = ofertas.filterNot { esgotado(texto(it, "availability")) }
             if (disponiveis.isEmpty()) return Leitura.Falha("produto indisponível")
-            val precos = disponiveis
-                .filter { it.optString("priceCurrency", "BRL").let { m -> m == "BRL" || m.isEmpty() } }
-                .mapNotNull { numero(it.opt("price")) ?: numero(it.opt("lowPrice")) }
-            val menor = precos.minOrNull() ?: continue
-            return Leitura.Ok(menor, produto.optString("name").ifBlank { titulo })
+            val emReais = disponiveis.filter { moeda(it).let { m -> m.isEmpty() || m.equals("BRL", true) } }
+            if (emReais.isEmpty()) return Leitura.Falha("preço não está em reais")
+            emReais.mapNotNull { precoDe(it) }.minOrNull()
+                ?.let { return Leitura.Ok(it, nome.ifEmpty { titulo }) }
         }
 
         // 2) Metadados de preço.
@@ -109,19 +113,32 @@ object Leitor {
         return runCatching { if (t.startsWith("[")) JSONArray(t) else JSONObject(t) }.getOrNull()
     }
 
-    private fun acharProduto(no: Any): JSONObject? {
-        when (no) {
-            is JSONArray -> for (i in 0 until no.length()) acharProduto(no.get(i))?.let { return it }
-            is JSONObject -> {
-                val tipo = no.opt("@type")?.toString().orEmpty()
-                if ("Product" in tipo && no.has("offers")) return no
-                for (chave in listOf("@graph", "mainEntity", "hasVariant")) {
-                    no.opt(chave)?.let { filho -> acharProduto(filho)?.let { return it } }
-                }
-            }
-        }
-        return null
+    private fun acharProdutos(no: Any): List<JSONObject> = when (no) {
+        is JSONArray -> (0 until no.length()).mapNotNull { no.opt(it) }.flatMap { acharProdutos(it) }
+        is JSONObject ->
+            if ("Product" in no.opt("@type")?.toString().orEmpty()) listOf(no)
+            else listOf("@graph", "mainEntity").mapNotNull { no.opt(it) }.flatMap { acharProdutos(it) }
+        else -> emptyList()
     }
+
+    /** Ofertas do produto ou, num grupo de variações (tamanho, cor), as de todas as variações. */
+    private fun ofertasDe(p: JSONObject): List<JSONObject> =
+        lista(p.opt("offers")).ifEmpty { lista(p.opt("hasVariant")) } // lista() já desce até as ofertas
+            .filter { it.has("price") || it.has("lowPrice") || it.has("priceSpecification") || it.has("availability") }
+
+    /** Preço detalhado que algumas lojas usam no lugar de "price"; sem o preço "de" (riscado) e o por unidade. */
+    private fun especificacoes(oferta: JSONObject) = lista(oferta.opt("priceSpecification")).filter {
+        val tipo = texto(it, "priceType")
+        listOf("ListPrice", "StrikethroughPrice", "SRP", "MSRP").none { t -> tipo.endsWith(t) } && !it.has("referenceQuantity")
+    }
+
+    private fun precoDe(oferta: JSONObject): Double? = numero(oferta.opt("price")) ?: numero(oferta.opt("lowPrice"))
+        ?: especificacoes(oferta).mapNotNull { numero(it.opt("price")) }.minOrNull()
+
+    private fun moeda(oferta: JSONObject): String = texto(oferta, "priceCurrency")
+        .ifEmpty { especificacoes(oferta).map { texto(it, "priceCurrency") }.firstOrNull { it.isNotEmpty() }.orEmpty() }
+
+    private fun texto(o: JSONObject, campo: String): String = if (o.isNull(campo)) "" else o.optString(campo).trim()
 
     private fun lista(o: Any?): List<JSONObject> = when (o) {
         is JSONArray -> (0 until o.length()).flatMap { lista(o.opt(it)) }
@@ -130,10 +147,12 @@ object Leitor {
     }
 
     private fun esgotado(s: String) =
-        listOf("OutOfStock", "SoldOut", "Discontinued").any { s.endsWith(it) }
+        listOf("OutOfStock", "SoldOut", "Discontinued").any { s.endsWith(it, ignoreCase = true) }
 
     /** Em dados estruturados o separador decimal é o ponto; vírgula só se a loja fugir do padrão. */
     private fun numero(o: Any?): Double? {
+        // "1.299" tanto pode ser mil e tantos quanto um e pouco: melhor falhar do que avisar errado.
+        if (Regex("""\d{1,3}\.\d{3}""").matches(o?.toString()?.trim().orEmpty())) return null
         val n = when (o) {
             is Number -> o.toDouble()
             is String -> if (',' in o) Links.lerValor(o) else o.trim().toDoubleOrNull()

@@ -5,12 +5,16 @@ import java.text.NumberFormat
 import java.util.Locale
 
 object Links {
-    private val url = Regex("""https?://\S+""")
+    private val url = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
     private val asin = Regex("""/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?=[/?#]|$)""")
 
     /** Primeiro link encontrado num texto compartilhado, sempre em https. */
-    fun extrair(texto: String): String? =
-        url.find(texto)?.value?.replaceFirst("http://", "https://")
+    fun extrair(texto: String): String? {
+        var t = url.find(texto)?.value ?: return null
+        // Pontuação da frase colada no fim do link; parêntese só sai se não fizer par.
+        while (t.last() in ".,;:!?\"'»>]" || (t.last() == ')' && '(' !in t)) t = t.dropLast(1)
+        return "https://" + t.substringAfter("://")
+    }
 
     private fun host(link: String): String =
         runCatching { URI(link).host.orEmpty().lowercase() }.getOrDefault("")

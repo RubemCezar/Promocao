@@ -24,6 +24,29 @@ interface ProdutoDao {
     @Query("SELECT * FROM Produto WHERE id = :id") suspend fun um(id: Long): Produto?
     @Insert suspend fun inserir(p: Produto): Long
     @Update suspend fun atualizar(p: Produto)
+
+    /** Grava a leitura sem tocar em nome e alvo; não grava se o link mudou enquanto a loja respondia. */
+    @Query(
+        "UPDATE Produto SET link = :link, ultimo = :preco, menor = MIN(:preco, IFNULL(menor, :preco)), " +
+            "lidoEm = :agora, erro = NULL, avisado = :avisado WHERE id = :id AND link = :antes"
+    )
+    suspend fun gravarPreco(id: Long, antes: String, link: String, preco: Double, agora: Long, avisado: Double?)
+
+    @Query("UPDATE Produto SET link = :link, erro = :erro WHERE id = :id AND link = :antes")
+    suspend fun gravarLink(id: Long, antes: String, link: String, erro: String?)
+
+    /** [link] nulo mantém o atual, que o app pode ter convertido enquanto o formulário estava aberto. */
+    @Transaction
+    suspend fun editar(id: Long, nome: String, link: String?, alvo: Double) {
+        val p = um(id) ?: return
+        atualizar(
+            if (link == null || link == p.link) {
+                p.copy(nome = nome, alvo = alvo, avisado = if (alvo == p.alvo) p.avisado else null)
+            } else {
+                Produto(id = id, nome = nome, link = link, alvo = alvo)
+            }
+        )
+    }
     @Delete suspend fun apagar(p: Produto)
 }
 
